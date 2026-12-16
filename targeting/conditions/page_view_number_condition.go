@@ -1,7 +1,6 @@
 package conditions
 
 import (
-	"github.com/Kameleoon/client-go/v3/storage"
 	"github.com/Kameleoon/client-go/v3/types"
 )
 
@@ -9,28 +8,26 @@ type PageViewNumberCondition struct {
 	NumberCondition[int]
 }
 
-func NewPageViewNumberCondition(c types.TargetingCondition) *PageViewNumberCondition {
-	return &PageViewNumberCondition{
-		NumberCondition: NumberCondition[int]{
-			TargetingConditionBase: types.TargetingConditionBase{
-				Type:    c.Type,
-				Include: c.Include,
-			},
-			Value:     c.PageCount,
-			MatchType: c.MatchType,
-		},
+func NewPageViewNumberCondition(data []byte) (TargetingCondition, error) {
+	var model struct {
+		PageCount *uint32 `json:"pageCount" required:"true"`
+		MatchType *string `json:"matchType" required:"true"`
 	}
+	if err := decode(data, &model); err != nil {
+		return nil, err
+	}
+	numberCondition, err := newNumberCondition(*model.MatchType, toInt(*model.PageCount))
+	if err != nil {
+		return nil, err
+	}
+	return &PageViewNumberCondition{NumberCondition: numberCondition}, nil
 }
 
-func (c *PageViewNumberCondition) CheckTargeting(targetData interface{}) bool {
-	pageViewStorage, ok := targetData.(storage.DataMapStorage[string, types.PageViewVisit])
-	if ok && (pageViewStorage != nil) {
-		var count int
-		pageViewStorage.Enumerate(func(pvv types.PageViewVisit) bool {
-			count += pvv.Count
-			return true
-		})
-		return c.checkTargeting(count)
-	}
-	return false
+func (c *PageViewNumberCondition) Check(data *TargetingData) TargetingResult {
+	count := 0
+	data.Visitor.PageViewVisits().Enumerate(func(pvv types.PageViewVisit) bool {
+		count += pvv.Count
+		return true
+	})
+	return TargetingResultOf(c.checkTargeting(count))
 }

@@ -85,10 +85,3 @@ const (
 	OperatorIsFalse        OperatorType = "FALSE"
 	OperatorIsAmongValues  OperatorType = "AMONG_VALUES"
 )
-
-type TargetedDataSdk struct {
-	Language string
-	Version  string
-}
-
-type TargetingDataGetter func(TargetingType) interface{}

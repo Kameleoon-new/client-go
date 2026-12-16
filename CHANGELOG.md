@@ -1,6 +1,28 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## 3.25.0 - 2026-12-16
+
+### Features
+
+- Reduced the maximum size of a tracking request from 2.5 MB to 2 MB. Visitors whose data does not fit into a request are sent with the next one.
+- Reduced the default configuration refresh interval (`RefreshInterval` / `refresh_interval`) from 60 to 5 minutes.
+- Switched to version 4 of the SDK configuration, where the targeting conditions of a segment form a tree of nested `AND` / `OR` groups.
+- The Cookie targeting condition now supports the "without taking the name into account" operator.
+- Added the `FetchPolicy` field to `RemoteVisitorDataOptParams` of [`GetRemoteVisitorDataWithFilter`][getRemoteVisitorData]. It allows skipping the request to the Data API when remote visitor data was already fetched for the visitor. A skipped call returns an empty slice. The filter is not taken into account: a call is skipped even if the visitor's previous fetch used another filter. Available policies:
+  - `types.NewFetchPolicyAlways()`: fetches on every call, as before. This is the default.
+  - `types.NewFetchPolicyPerSession()`: fetches once per visitor session.
+  - `types.NewFetchPolicyMaxAge(time.Duration)`: fetches only if the previous fetch is older than the given duration.
+
+### Bug fixes
+
+- Fixed an issue where an excluded targeting condition was met when its type was unknown to the SDK or its parameters were invalid (for example, an operator unknown to the SDK). Such a condition is now never met.
+- Fixed an issue where an excluded targeting condition was met when the SDK could not evaluate it. This applies to a condition with an invalid value (for example, an invalid regular expression), and to a condition that refers to a segment or a feature flag that cannot itself be evaluated. Such a condition is now not met when the value or the reference is needed for the visitor.
+- Targeting regular expressions match the entire value, consistent with the Java SDK.
+- Fixed an issue where adding the mapping identifier custom data again reset the state of the visitor already linked to the user ID. Such a visitor is now kept.
+
+[getRemoteVisitorData]: https://docs.kameleoon.com/developer-docs/sdks/web-sdks/go-sdk#getremotevisitordata
+
 ## 3.24.0 - 2026-11-23
 ### Features
 * Added the "greater than or equal to" (`>=`) and "less than or equal to" (`<=`) operators to the following targeting conditions:

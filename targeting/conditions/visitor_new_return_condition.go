@@ -1,8 +1,7 @@
 package conditions
 
 import (
-	"github.com/Kameleoon/client-go/v3/types"
-	"github.com/Kameleoon/client-go/v3/utils"
+	"errors"
 )
 
 const (
@@ -11,33 +10,29 @@ const (
 )
 
 type VisitorNewReturnCondition struct {
-	types.TargetingConditionBase
 	visitorType string
 }
 
-func NewVisitorNewReturnCondition(c types.TargetingCondition) *VisitorNewReturnCondition {
-	return &VisitorNewReturnCondition{
-		TargetingConditionBase: types.TargetingConditionBase{
-			Type:    c.Type,
-			Include: c.Include,
-		},
-		visitorType: c.VisitorType,
+// NewVisitorNewReturnCondition returns an error if the visitor type is unknown.
+func NewVisitorNewReturnCondition(data []byte) (TargetingCondition, error) {
+	var model struct {
+		VisitorType *string `json:"visitorType" required:"true"`
+	}
+	if err := decode(data, &model); err != nil {
+		return nil, err
+	}
+	switch visitorType := *model.VisitorType; visitorType {
+	case visitorTypeNew, visitorTypeReturn:
+		return &VisitorNewReturnCondition{visitorType: visitorType}, nil
+	default:
+		return nil, errors.New("unknown visitor type: " + visitorType)
 	}
 }
 
-func (c *VisitorNewReturnCondition) CheckTargeting(targetData interface{}) bool {
-	vv, ok := targetData.(*types.VisitorVisits)
-	if ok {
-		switch c.visitorType {
-		case visitorTypeNew:
-			return len(vv.PrevVisits()) == 0
-		case visitorTypeReturn:
-			return len(vv.PrevVisits()) > 0
-		}
+func (c *VisitorNewReturnCondition) Check(data *TargetingData) TargetingResult {
+	visitCount := len(data.Visitor.VisitorVisits().PrevVisits())
+	if c.visitorType == visitorTypeNew {
+		return TargetingResultOf(visitCount == 0)
 	}
-	return false
-}
-
-func (c VisitorNewReturnCondition) String() string {
-	return utils.JsonToString(c)
+	return TargetingResultOf(visitCount > 0)
 }

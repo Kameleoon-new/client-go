@@ -2,29 +2,36 @@ package conditions
 
 import (
 	"github.com/Kameleoon/client-go/v3/types"
-	"github.com/Kameleoon/client-go/v3/utils"
 )
 
-func NewDeviceCondition(c types.TargetingCondition) *DeviceCondition {
-	return &DeviceCondition{
-		TargetingConditionBase: types.TargetingConditionBase{
-			Type:    c.Type,
-			Include: c.Include,
-		},
-		Device: c.Device,
+type DeviceCondition struct {
+	// nil for a device which the SDK does not know: no visitor has it, so it does not match
+	deviceType *types.DeviceType
+}
+
+func NewDeviceCondition(data []byte) (TargetingCondition, error) {
+	var model struct {
+		Device *string `json:"device" required:"true"`
+	}
+	if err := decode(data, &model); err != nil {
+		return nil, err
+	}
+	return &DeviceCondition{deviceType: parseDeviceType(*model.Device)}, nil
+}
+
+func parseDeviceType(raw string) *types.DeviceType {
+	switch deviceType := types.DeviceType(raw); deviceType {
+	case types.DeviceTypeDesktop, types.DeviceTypePhone, types.DeviceTypeTablet:
+		return &deviceType
+	default:
+		return nil
 	}
 }
 
-type DeviceCondition struct {
-	types.TargetingConditionBase
-	Device types.DeviceType `json:"device"`
-}
-
-func (c *DeviceCondition) CheckTargeting(targetData interface{}) bool {
-	device, ok := targetData.(*types.Device)
-	return ok && (device != nil) && (device.Type() == c.Device)
-}
-
-func (c DeviceCondition) String() string {
-	return utils.JsonToString(c)
+func (c *DeviceCondition) Check(data *TargetingData) TargetingResult {
+	device := data.Visitor.Device()
+	if device == nil {
+		return TargetingResultNotTargeted
+	}
+	return TargetingResultOf((c.deviceType != nil) && (device.Type() == *c.deviceType))
 }

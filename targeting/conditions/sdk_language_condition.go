@@ -5,43 +5,49 @@ import (
 	"github.com/Kameleoon/client-go/v3/utils"
 )
 
-func NewSdkLanguageCondition(c types.TargetingCondition) *SdkLanguageCondition {
-	return &SdkLanguageCondition{
-		TargetingConditionBase: types.TargetingConditionBase{
-			Type:    c.Type,
-			Include: c.Include,
-		},
-		SdkLanguage:      c.SdkLanguage,
-		Version:          c.Version,
-		VersionMatchType: c.VersionMatchType,
-	}
-}
-
 type SdkLanguageCondition struct {
-	types.TargetingConditionBase
-	SdkLanguage      string             `json:"sdkLanguage"`
-	Version          string             `json:"version"`
-	VersionMatchType types.OperatorType `json:"versionMatchType,omitempty"`
+	sdkLanguage string
+	hasVersion  bool
+	// nil if the version is invalid: it is an error only if the versions are compared
+	sdkVersion *utils.Version
+	// The operator matters only with a version
+	versionMatchType types.OperatorType
 }
 
-func (c *SdkLanguageCondition) CheckTargeting(targetData interface{}) bool {
-	sdkInfo, ok := targetData.(*types.TargetedDataSdk)
-	return ok && c.checkTargeting(sdkInfo)
-}
-
-func (c *SdkLanguageCondition) checkTargeting(sdkInfo *types.TargetedDataSdk) bool {
-	return c.SdkLanguage == sdkInfo.Language &&
-		(len(c.Version) == 0 || c.versionCondition().CompareWithVersion(sdkInfo.Version))
-}
-
-func (c *SdkLanguageCondition) versionCondition() *VersionCondition {
-	return &VersionCondition{
-		TargetingConditionBase: c.TargetingConditionBase,
-		Version:                c.Version,
-		VersionMatchType:       c.VersionMatchType,
+func NewSdkLanguageCondition(data []byte) (TargetingCondition, error) {
+	var model struct {
+		SdkLanguage      *string `json:"sdkLanguage" required:"true"`
+		Version          *string `json:"version"`
+		VersionMatchType *string `json:"versionMatchType"`
 	}
+	if err := decode(data, &model); err != nil {
+		return nil, err
+	}
+	condition := &SdkLanguageCondition{sdkLanguage: *model.SdkLanguage, hasVersion: model.Version != nil}
+	if condition.hasVersion {
+		condition.sdkVersion = utils.TryParseVersion(*model.Version)
+		versionMatchType, err := optComparisonOperator(model.VersionMatchType)
+		if err != nil {
+			return nil, err
+		}
+		condition.versionMatchType = versionMatchType
+	}
+	return condition, nil
 }
 
-func (c *SdkLanguageCondition) String() string {
-	return utils.JsonToString(c)
+func (c *SdkLanguageCondition) Check(data *TargetingData) TargetingResult {
+	if c.sdkLanguage != data.SdkName {
+		return TargetingResultNotTargeted
+	}
+	if !c.hasVersion {
+		return TargetingResultTargeted
+	}
+	// An SDK whose version could not be read does not match any version
+	if data.SdkVersion == nil {
+		return TargetingResultNotTargeted
+	}
+	if c.sdkVersion == nil {
+		return TargetingResultUnsupported
+	}
+	return TargetingResultOf(compareVersions(c.versionMatchType, data.SdkVersion, c.sdkVersion))
 }

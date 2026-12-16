@@ -1,53 +1,43 @@
 package conditions
 
 import (
-	"github.com/Kameleoon/client-go/v3/logging"
 	"github.com/Kameleoon/client-go/v3/types"
 	"github.com/Kameleoon/client-go/v3/utils"
 )
 
-func NewVersionCondition(c types.TargetingCondition) *VersionCondition {
-	return &VersionCondition{
-		TargetingConditionBase: types.TargetingConditionBase{
-			Type:    c.Type,
-			Include: c.Include,
-		},
-		Version:          c.Version,
-		VersionMatchType: c.VersionMatchType,
-	}
-}
-
 type VersionCondition struct {
-	types.TargetingConditionBase
-	Version          string             `json:"version"`
-	VersionMatchType types.OperatorType `json:"versionMatchType,omitempty"`
+	// nil if the version is invalid: it is an error only if the versions are compared
+	version          *utils.Version
+	versionMatchType types.OperatorType
 }
 
-func (c *VersionCondition) CheckTargeting(targetData interface{}) bool {
-	av, ok := targetData.(*types.ApplicationVersion)
-	return ok && av != nil && c.CompareWithVersion(av.Version)
-}
-
-func (c *VersionCondition) CompareWithVersion(targetVersion string) bool {
-	condition, err := utils.NewVersionFromString(c.Version)
+func NewVersionCondition(data []byte) (TargetingCondition, error) {
+	var model struct {
+		Version          *string `json:"version" required:"true"`
+		VersionMatchType *string `json:"versionMatchType" required:"true"`
+	}
+	if err := decode(data, &model); err != nil {
+		return nil, err
+	}
+	operator, err := comparisonOperator(*model.VersionMatchType)
 	if err != nil {
-		logging.Error("Failed to parse version '%s' for '%s' condition", c.Version, c.Type)
-		return false
+		return nil, err
 	}
-	target, err := utils.NewVersionFromString(targetVersion)
-	if err != nil {
-		logging.Error("Failed to parse version '%s' for target in '%s' condition", targetVersion, c.Type)
-		return false
-	}
-
-	// The sign of comparing the versions is compared with zero
-	targeted, isComparison := compare(c.VersionMatchType, target.CompareTo(condition), 0)
-	if !isComparison {
-		logging.Error("Unexpected comparing operation for '%s' condition: %s", c.Type, c.VersionMatchType)
-	}
-	return targeted
+	return &VersionCondition{version: utils.TryParseVersion(*model.Version), versionMatchType: operator}, nil
 }
 
-func (c VersionCondition) String() string {
-	return utils.JsonToString(c)
+func (c *VersionCondition) Check(data *TargetingData) TargetingResult {
+	applicationVersion := data.Visitor.ApplicationVersion()
+	// An application version which cannot be read is the same as no application version
+	var appVersion *utils.Version
+	if applicationVersion != nil {
+		appVersion, _ = utils.NewVersionFromString(applicationVersion.Version)
+	}
+	if appVersion == nil {
+		return TargetingResultNotTargeted
+	}
+	if c.version == nil {
+		return TargetingResultUnsupported
+	}
+	return TargetingResultOf(compareVersions(c.versionMatchType, appVersion, c.version))
 }

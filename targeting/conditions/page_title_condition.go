@@ -1,7 +1,6 @@
 package conditions
 
 import (
-	"github.com/Kameleoon/client-go/v3/storage"
 	"github.com/Kameleoon/client-go/v3/types"
 )
 
@@ -9,31 +8,34 @@ type PageTitleCondition struct {
 	StringValueCondition
 }
 
-func NewPageTitleCondition(c types.TargetingCondition) *PageTitleCondition {
-	return &PageTitleCondition{
-		StringValueCondition: StringValueCondition{
-			TargetingConditionBase: types.TargetingConditionBase{
-				Type:    c.Type,
-				Include: c.Include,
-			},
-			Value:     c.Title,
-			MatchType: c.MatchType,
-		},
+func NewPageTitleCondition(data []byte) (TargetingCondition, error) {
+	var model struct {
+		Title     *string `json:"title" required:"true"`
+		MatchType *string `json:"matchType" required:"true"`
 	}
+	if err := decode(data, &model); err != nil {
+		return nil, err
+	}
+	stringValueCondition, err := newStringValueCondition(*model.MatchType, *model.Title)
+	if err != nil {
+		return nil, err
+	}
+	return &PageTitleCondition{StringValueCondition: stringValueCondition}, nil
 }
 
-func (c *PageTitleCondition) CheckTargeting(targetData interface{}) bool {
-	targeting := false
-	pageViewStorage, ok := targetData.(storage.DataMapStorage[string, types.PageViewVisit])
-	if ok && (pageViewStorage != nil) {
-		var latest types.PageViewVisit
-		pageViewStorage.Enumerate(func(pvv types.PageViewVisit) bool {
-			if pvv.LastTimestamp > latest.LastTimestamp {
-				latest = pvv
-			}
-			return true
-		})
-		return latest.PageView != nil && c.checkTargeting(latest.PageView.Title())
+func (c *PageTitleCondition) Check(data *TargetingData) TargetingResult {
+	var latest types.PageViewVisit
+	data.Visitor.PageViewVisits().Enumerate(func(pvv types.PageViewVisit) bool {
+		if (latest.PageView == nil) || (pvv.LastTimestamp > latest.LastTimestamp) {
+			latest = pvv
+		}
+		return true
+	})
+	var title *string
+	// A page view without a title has the empty one
+	if (latest.PageView != nil) && (latest.PageView.Title() != "") {
+		value := latest.PageView.Title()
+		title = &value
 	}
-	return targeting
+	return c.checkTargeting(title)
 }

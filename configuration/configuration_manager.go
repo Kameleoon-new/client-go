@@ -166,7 +166,9 @@ func (cm *configurationManagerImpl) updateDataFile(df *DataFile, source events.D
 			"skipping", df.DateModified(), currentDateModified)
 	} else {
 		cm.dataManager.SetDataFile(df)
-		cm.networkManager.GetUrlProvider().ApplyDataApiDomain(df.Settings().DataApiDomain())
+		settings := df.Settings()
+		cm.networkManager.GetUrlProvider().ApplyApiHosts(
+			settings.DataApiHost(), settings.StreamingApiHost(), settings.AccessTokenHost())
 		cm.eventManager.FireDataFileUpdate(events.DataFileUpdateEvent{
 			Source:       source,
 			DateModified: df.DateModified(),
@@ -201,7 +203,8 @@ func (cm *configurationManagerImpl) requestClientConfig(ts int64) (Configuration
 	} else {
 		logging.Info("Fetching configuration for TS: %s", ts)
 	}
-	var campaigns Configuration
+	// A configuration without settings has no consent policy, so consent is required
+	campaigns := Configuration{Settings: Settings{isConsentRequired: true}}
 
 	fetchedConfiguration, err := cm.networkManager.FetchConfiguration(ts, cm.dataManager.DataFile().LastModified())
 	if (err == nil) && (len(fetchedConfiguration.Configuration) > 0) {

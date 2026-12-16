@@ -2,6 +2,7 @@ package storage
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Kameleoon/client-go/v3/logging"
@@ -17,6 +18,10 @@ type Visitor interface {
 	SetLegalConsent(consent types.LegalConsent)
 
 	IsUniqueIdentifier() bool
+	// RemoteDataFetchTime returns the time of the last successful fetch of remote visitor data for this visitor
+	// code, in milliseconds since the Unix epoch, or 0 if the data was not fetched.
+	RemoteDataFetchTime() int64
+	UpdateRemoteDataFetchTime()
 	MappingIdentifier() *string
 	SetMappingIdentifier(value *string)
 
@@ -53,8 +58,11 @@ type Visitor interface {
 }
 
 type VisitorImpl struct {
-	data               *visitorData
-	isUniqueIdentifier bool
+	// Accessed atomically. The first field, so it is 64-bit aligned on 32-bit platforms.
+	// Not part of the shared data: a linked user starts as not fetched, so its own remote data is fetched.
+	remoteDataFetchTime int64
+	data                *visitorData
+	isUniqueIdentifier  bool
 }
 
 func NewVisitorImpl() *VisitorImpl {
@@ -72,7 +80,7 @@ func cloneVisitorImpl(src *VisitorImpl) *VisitorImpl {
 	return v
 }
 
-func (v VisitorImpl) String() string {
+func (v *VisitorImpl) String() string {
 	return "VisitorImpl{}"
 }
 
@@ -93,6 +101,13 @@ func (v *VisitorImpl) UpdateLastActivityTime() {
 
 func (v *VisitorImpl) IsUniqueIdentifier() bool {
 	return v.isUniqueIdentifier
+}
+
+func (v *VisitorImpl) RemoteDataFetchTime() int64 {
+	return atomic.LoadInt64(&v.remoteDataFetchTime)
+}
+func (v *VisitorImpl) UpdateRemoteDataFetchTime() {
+	atomic.StoreInt64(&v.remoteDataFetchTime, time.Now().UnixMilli())
 }
 
 func (v *VisitorImpl) LegalConsent() types.LegalConsent {

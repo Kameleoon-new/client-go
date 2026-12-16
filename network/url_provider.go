@@ -2,7 +2,6 @@ package network
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/Kameleoon/client-go/v3/types"
@@ -11,8 +10,8 @@ import (
 
 const (
 	TestDataApiDomain          = "data.kameleoon.net"
-	DefaultDataApiDomain       = "data.kameleoon.io"
-	DefaultEventsDomain        = "events.kameleoon.eu"
+	DefaultDataApiDomain       = "eu-data.kameleoon.io"
+	DefaultEventsDomain        = "events.kameleoon.eu:8110"
 	DefaultConfigurationDomain = "sdk-config.kameleoon.eu"
 	DefaultAccessTokenDomain   = "api.kameleoon.com"
 
@@ -20,8 +19,8 @@ const (
 	visitorDataPath = "/visit/visitor"
 	getDataPath     = "/map/map"
 
-	configurationApiUrlFormat = "https://%s/v3/%s"
-	rtConfigurationUrlFormat  = "https://%s:8110/sse?%s"
+	configurationApiUrlFormat = "https://%s/v4/%s"
+	rtConfigurationUrlFormat  = "https://%s/sse?%s"
 	accessTokenUrlFormat      = "https://%s/oauth/token?%s"
 	dataApiUrlFormat          = "https://%s%s?%s"
 )
@@ -34,7 +33,7 @@ type UrlProvider interface {
 	MakeRealTimeUrl() string
 	MakeAccessTokenUrl() string
 
-	ApplyDataApiDomain(dataApiDomain string)
+	ApplyApiHosts(dataApiHost string, streamingApiHost string, accessTokenHost string)
 
 	SiteCode() string
 	DataApiDomain() string
@@ -53,7 +52,7 @@ type UrlProviderImpl struct {
 	accessTokenDomain    string
 	sdkName              string
 	sdkVersion           string
-	isCustomDomain       bool
+	networkDomain        string
 	accessTokenQueryBase string
 	trackingQueryBase    string
 }
@@ -123,24 +122,26 @@ func (up *UrlProviderImpl) updateDomains(networkDomain string) {
 	if networkDomain == "" {
 		return
 	}
-	up.isCustomDomain = true
+	up.networkDomain = networkDomain
 
-	up.eventsDomain = "events." + networkDomain
+	up.eventsDomain = "events." + networkDomain + ":8110"
 	up.configurationDomain = "sdk-config." + networkDomain
 	up.dataApiDomain = "data." + networkDomain
 	up.accessTokenDomain = "api." + networkDomain
 }
 
-func (up *UrlProviderImpl) ApplyDataApiDomain(dataApiDomain string) {
-	if dataApiDomain != "" {
-		if up.isCustomDomain {
-			subDomain := dataApiDomain[:strings.Index(dataApiDomain, ".")]
-			re := regexp.MustCompile("^[^.]+")
-			up.dataApiDomain = re.ReplaceAllString(up.dataApiDomain, subDomain)
-		} else {
-			up.dataApiDomain = dataApiDomain
-		}
+// ApplyApiHosts applies the hosts of a new configuration. With a network domain, the streaming and access token
+// hosts stay on it, and only the first label of the Data API host is taken: `eu-data.kameleoon.io` becomes
+// `eu-data.<networkDomain>`.
+func (up *UrlProviderImpl) ApplyApiHosts(dataApiHost string, streamingApiHost string, accessTokenHost string) {
+	if up.networkDomain == "" {
+		up.dataApiDomain = dataApiHost
+		up.eventsDomain = streamingApiHost
+		up.accessTokenDomain = accessTokenHost
+		return
 	}
+	label, _, _ := strings.Cut(dataApiHost, ".")
+	up.dataApiDomain = label + "." + up.networkDomain
 }
 
 func (up *UrlProviderImpl) MakeTrackingUrl() string {
@@ -214,5 +215,5 @@ func (up *UrlProviderImpl) MakeRealTimeUrl() string {
 }
 
 func (up *UrlProviderImpl) MakeAccessTokenUrl() string {
-	return fmt.Sprintf(accessTokenUrlFormat, up.accessTokenDomain, up.accessTokenDomain)
+	return fmt.Sprintf(accessTokenUrlFormat, up.accessTokenDomain, up.accessTokenQueryBase)
 }

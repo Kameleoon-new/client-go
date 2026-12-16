@@ -45,7 +45,7 @@ func NewDataFile(configuration Configuration, lastModified string, environment s
 	if cdi == nil {
 		cdi = types.NewCustomDataInfo()
 	}
-	ffs, orderedFFs := collectFeatureFlagsFromConfiguration(configuration, segments, cdi)
+	ffs, orderedFFs := collectFeatureFlagsFromConfiguration(configuration, cdi)
 	featureFlagById, ruleInfoByExpId, variationById, experimentIdsWithJSOrCSSVariable := collectIndices(ffs)
 	dataFile := &DataFile{
 		lastModified:                     lastModified,
@@ -86,14 +86,13 @@ func collectSegmentsFromConfiguration(configuration Configuration) (map[int]type
 }
 
 func collectFeatureFlagsFromConfiguration(
-	configuration Configuration, segments map[int]types.Segment, cdi *types.CustomDataInfo,
+	configuration Configuration, cdi *types.CustomDataInfo,
 ) (ffs map[string]*FeatureFlag, ordered []types.IFeatureFlag) {
 	n := len(configuration.FeatureFlags)
 	ffs = make(map[string]*FeatureFlag, n)
 	ordered = make([]types.IFeatureFlag, n)
 	for i := 0; i < n; i++ {
 		ff := &configuration.FeatureFlags[i]
-		ff.applySegments(segments)
 		ff.mapCustomDataIndex(cdi)
 		ffs[ff.FeatureKey] = ff
 		ordered[i] = ff

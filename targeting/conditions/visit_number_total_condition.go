@@ -1,30 +1,26 @@
 package conditions
 
-import (
-	"github.com/Kameleoon/client-go/v3/types"
-)
-
 type VisitNumberTotalCondition struct {
 	NumberCondition[int]
 }
 
-func NewVisitNumberTotalCondition(c types.TargetingCondition) *VisitNumberTotalCondition {
-	return &VisitNumberTotalCondition{
-		NumberCondition: NumberCondition[int]{
-			TargetingConditionBase: types.TargetingConditionBase{
-				Type:    c.Type,
-				Include: c.Include,
-			},
-			Value:     c.VisitCount,
-			MatchType: c.MatchType,
-		},
+func NewVisitNumberTotalCondition(data []byte) (TargetingCondition, error) {
+	var model struct {
+		VisitCount *uint32 `json:"visitCount" required:"true"`
+		MatchType  *string `json:"matchType" required:"true"`
 	}
+	if err := decode(data, &model); err != nil {
+		return nil, err
+	}
+	numberCondition, err := newNumberCondition(*model.MatchType, toInt(*model.VisitCount))
+	if err != nil {
+		return nil, err
+	}
+	return &VisitNumberTotalCondition{NumberCondition: numberCondition}, nil
 }
 
-func (c *VisitNumberTotalCondition) CheckTargeting(targetData interface{}) bool {
-	vv, ok := targetData.(*types.VisitorVisits)
-	if ok && (c.Value != -1) {
-		return c.checkTargeting(len(vv.PrevVisits()) + 1) // +1 for current visit
-	}
-	return false
+func (c *VisitNumberTotalCondition) Check(data *TargetingData) TargetingResult {
+	// +1 for the current visit
+	visitCount := len(data.Visitor.VisitorVisits().PrevVisits()) + 1
+	return TargetingResultOf(c.checkTargeting(visitCount))
 }

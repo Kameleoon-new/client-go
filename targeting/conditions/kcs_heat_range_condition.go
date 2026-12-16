@@ -1,48 +1,35 @@
 package conditions
 
-import (
-	"github.com/Kameleoon/client-go/v3/types"
-	"github.com/Kameleoon/client-go/v3/utils"
-)
-
-func NewKcsHeatRangeCondition(c types.TargetingCondition) *KcsHeatRangeCondition {
-	return &KcsHeatRangeCondition{
-		TargetingConditionBase: types.TargetingConditionBase{
-			Type:    c.Type,
-			Include: c.Include,
-		},
-		GoalId:      c.GoalId,
-		KeyMomentId: c.KeyMomentId,
-		LowerBound:  c.LowerBound,
-		UpperBound:  c.UpperBound,
-	}
-}
-
 type KcsHeatRangeCondition struct {
-	types.TargetingConditionBase
-	GoalId      int     `json:"goalId"`
-	KeyMomentId int     `json:"keyMomentId"`
-	LowerBound  float64 `json:"lowerBound"`
-	UpperBound  float64 `json:"upperBound"`
+	goalId      int
+	keyMomentId int
+	lowerBound  float64
+	upperBound  float64
 }
 
-func (c *KcsHeatRangeCondition) CheckTargeting(targetData interface{}) bool {
-	kcsHeat, ok := targetData.(*types.KcsHeat)
-	return ok && (kcsHeat != nil) && c.checkTargeting(kcsHeat)
-}
-
-func (c *KcsHeatRangeCondition) checkTargeting(kcsHeat *types.KcsHeat) bool {
-	if kcsHeat.Values() == nil {
-		return false
+func NewKcsHeatRangeCondition(data []byte) (TargetingCondition, error) {
+	var model struct {
+		GoalId      *uint32  `json:"goalId" required:"true"`
+		KeyMomentId *uint32  `json:"keyMomentId" required:"true"`
+		LowerBound  *float64 `json:"lowerBound" required:"true"`
+		UpperBound  *float64 `json:"upperBound" required:"true"`
 	}
-	if goalScores, ok := kcsHeat.Values()[c.KeyMomentId]; ok {
-		var score float64
-		score, ok = goalScores[c.GoalId]
-		return ok && (score >= c.LowerBound) && (score <= c.UpperBound)
+	if err := decode(data, &model); err != nil {
+		return nil, err
 	}
-	return false
+	return &KcsHeatRangeCondition{
+		goalId:      toInt(*model.GoalId),
+		keyMomentId: toInt(*model.KeyMomentId),
+		lowerBound:  *model.LowerBound,
+		upperBound:  *model.UpperBound,
+	}, nil
 }
 
-func (c KcsHeatRangeCondition) String() string {
-	return utils.JsonToString(c)
+func (c *KcsHeatRangeCondition) Check(data *TargetingData) TargetingResult {
+	kcsHeat := data.Visitor.KcsHeat()
+	if (kcsHeat == nil) || (kcsHeat.Values() == nil) {
+		return TargetingResultNotTargeted
+	}
+	score, ok := kcsHeat.Values()[c.keyMomentId][c.goalId]
+	return TargetingResultOf(ok && (score >= c.lowerBound) && (score <= c.upperBound))
 }

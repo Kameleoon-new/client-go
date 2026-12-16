@@ -4,5 +4,7 @@ type Settings interface {
 	StreamingMode() bool
 	IsConsentRequired() bool
 	BlockingBehaviourIfConsentNotGiven() ConsentBlockingBehaviour
-	DataApiDomain() string
+	DataApiHost() string
+	StreamingApiHost() string
+	AccessTokenHost() string
 }

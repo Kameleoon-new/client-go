@@ -1,38 +1,29 @@
 package conditions
 
-import (
-	"github.com/Kameleoon/client-go/v3/storage"
-	"github.com/Kameleoon/client-go/v3/types"
-)
-
 type TargetPersonalizationCondition struct {
-	types.TargetingConditionBase
 	visitorScopeCondition
 	personalizationId int
 }
 
-func NewTargetPersonalizationCondition(c types.TargetingCondition) *TargetPersonalizationCondition {
+func NewTargetPersonalizationCondition(data []byte) (TargetingCondition, error) {
+	var model struct {
+		visitorScopeModel
+		PersonalizationId *uint32 `json:"personalizationId" required:"true"`
+	}
+	if err := decode(data, &model); err != nil {
+		return nil, err
+	}
 	return &TargetPersonalizationCondition{
-		TargetingConditionBase: types.TargetingConditionBase{
-			Type:    c.Type,
-			Include: true,
-		},
-		visitorScopeCondition: newVisitorScopeCondition(c, VisitScopeCurrentVisit),
-		personalizationId:     c.PersonalizationId,
-	}
+		visitorScopeCondition: newVisitorScopeCondition(model.visitorScopeModel, VisitScopeCurrentVisit),
+		personalizationId:     toInt(*model.PersonalizationId),
+	}, nil
 }
 
-func (c *TargetPersonalizationCondition) CheckTargeting(targetData interface{}) bool {
-	targetingData, ok := targetData.(TargetingDataTargetPersonalizationCondition)
-	if !ok || (targetingData.Personalizations == nil) || (c.personalizationId == types.UndefinedPersonalizationId) {
-		return false
+func (c *TargetPersonalizationCondition) Check(data *TargetingData) TargetingResult {
+	personalization := data.Visitor.Personalizations().Get(c.personalizationId)
+	if personalization == nil {
+		return TargetingResultNotTargeted
 	}
-	personalization := targetingData.Personalizations.Get(c.personalizationId)
-	return (personalization != nil) &&
-		(personalization.AssignmentTime().UnixMilli() >= c.assignmentThresholdMillis(targetingData.VisitorVisits))
-}
-
-type TargetingDataTargetPersonalizationCondition struct {
-	VisitorVisits    *types.VisitorVisits
-	Personalizations storage.DataMapStorage[int, *types.Personalization]
+	threshold := c.assignmentThresholdMillis(data)
+	return TargetingResultOf(personalization.AssignmentTime().UnixMilli() >= threshold)
 }

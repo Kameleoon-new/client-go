@@ -1,31 +1,23 @@
 package conditions
 
 import (
-	"github.com/Kameleoon/client-go/v3/logging"
 	"github.com/Kameleoon/client-go/v3/types"
-	"github.com/Kameleoon/client-go/v3/utils"
 	"golang.org/x/exp/constraints"
 )
 
+// NumberCondition is a condition which compares a number of a visitor with its value.
 type NumberCondition[T constraints.Ordered] struct {
-	types.TargetingConditionBase
-	Value     T                  `json:"value"`
-	MatchType types.OperatorType `json:"matchType"`
+	conditionValue T
+	operator       types.OperatorType
 }
 
-func (c *NumberCondition[T]) CheckTargeting(targetData interface{}) bool {
-	value, ok := targetData.(T)
-	return ok && c.checkTargeting(value)
+// newNumberCondition returns an error if the operator is not a comparison one.
+func newNumberCondition[T constraints.Ordered](matchType string, value T) (NumberCondition[T], error) {
+	operator, err := comparisonOperator(matchType)
+	return NumberCondition[T]{conditionValue: value, operator: operator}, err
 }
 
 func (c *NumberCondition[T]) checkTargeting(value T) bool {
-	targeted, isComparison := compare(c.MatchType, value, c.Value)
-	if !isComparison {
-		logging.Error("Unexpected comparing operation for %s condition: %s", c.TargetingConditionBase.Type, c.MatchType)
-	}
+	targeted, _ := compare(c.operator, value, c.conditionValue)
 	return targeted
-}
-
-func (c NumberCondition[T]) String() string {
-	return utils.JsonToString(c)
 }

@@ -1,41 +1,40 @@
 package conditions
 
 import (
-	"github.com/Kameleoon/client-go/v3/logging"
-	"regexp"
 	"strings"
 
 	"github.com/Kameleoon/client-go/v3/types"
-	"github.com/Kameleoon/client-go/v3/utils"
 )
 
+// StringValueCondition is a condition which compares a string of a visitor with its value.
 type StringValueCondition struct {
-	types.TargetingConditionBase
-	Value         string             `json:"value"`
-	MatchType     types.OperatorType `json:"matchType"`
-	ConditionType string             `json:"conditionType"`
+	conditionValue string
+	operator       types.OperatorType
+	pattern        *lazyPattern
 }
 
-func (c *StringValueCondition) CheckTargeting(targetData interface{}) bool {
-	value, ok := targetData.(string)
-	return ok && c.checkTargeting(value)
+// newStringValueCondition returns an error if the operator is not a string one.
+func newStringValueCondition(matchType string, value string) (StringValueCondition, error) {
+	operator, err := stringComparisonOperator(matchType)
+	return StringValueCondition{conditionValue: value, operator: operator, pattern: newLazyPattern(value)}, err
 }
 
-func (c *StringValueCondition) checkTargeting(value string) bool {
-	switch c.MatchType {
-	case types.OperatorExact:
-		return value == c.Value
-	case types.OperatorContains:
-		return strings.Contains(value, c.Value)
-	case types.OperatorRegExp:
-		matched, err := regexp.MatchString(c.Value, value)
-		return err == nil && matched
-	default:
-		logging.Error("Unexpected comparing operation for %s condition: %s", c.TargetingConditionBase.Type, c.MatchType)
-		return false
+// checkTargeting is not targeted if the visitor has no value. It is unsupported if the value of the condition is
+// needed as a regular expression and it is not a valid one.
+func (c *StringValueCondition) checkTargeting(value *string) TargetingResult {
+	if value == nil {
+		return TargetingResultNotTargeted
 	}
-}
-
-func (c StringValueCondition) String() string {
-	return utils.JsonToString(c)
+	switch c.operator {
+	case types.OperatorExact:
+		return TargetingResultOf(*value == c.conditionValue)
+	case types.OperatorContains:
+		return TargetingResultOf(strings.Contains(*value, c.conditionValue))
+	default:
+		compiled := c.pattern.get()
+		if compiled == nil {
+			return TargetingResultUnsupported
+		}
+		return TargetingResultOf(matchesEntireString(compiled, *value))
+	}
 }

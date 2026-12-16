@@ -175,7 +175,13 @@ func (vm *VisitorManagerImpl) processCustomData(
 		visitor.SetMappingIdentifier(&visitorCode)
 		userId := cd.Values()[0]
 		if visitorCode != userId {
-			vm.visitors.Store(userId, cloneVisitorImpl(visitor))
+			// A user already linked with this visitor is kept, so a repeated mapping does not reset its state.
+			vm.visitors.Compute(userId, func(user *VisitorImpl, loaded bool) (*VisitorImpl, bool) {
+				if loaded && (user.data == visitor.data) {
+					return user, false
+				}
+				return cloneVisitorImpl(visitor), false
+			})
 			logging.Info("Linked anonymous visitor '%s' with user '%s'", visitorCode, userId)
 		}
 		return types.NewMappingIdentifier(cd)

@@ -59,23 +59,36 @@ type NetworkManagerImpl struct {
 	eventManager           events.EventManager
 }
 
+// NetworkManagerConfig holds the client settings the network manager needs.
+type NetworkManagerConfig struct {
+	Environment    string
+	DefaultTimeout time.Duration
+	ClientID       string
+	ClientSecret   string
+}
+
+// NewNetworkManagerImpl creates a network manager. Without accessTokenSource, the access token is fetched with the
+// credentials of config.
 func NewNetworkManagerImpl(
-	environment string,
-	defaultTimeout time.Duration,
+	config NetworkManagerConfig,
 	netProvider NetProvider,
 	urlProvider UrlProvider,
-	accessTokenSourceFactory AccessTokenSourceFactory,
+	accessTokenSource AccessTokenSource,
 	eventManager events.EventManager,
 ) *NetworkManagerImpl {
 	nm := &NetworkManagerImpl{
-		Environment:            environment,
-		DefaultTimeout:         defaultTimeout,
+		Environment:            config.Environment,
+		DefaultTimeout:         config.DefaultTimeout,
 		NetProvider:            netProvider,
 		UrlProvider:            urlProvider,
 		TrackingCallRetryDelay: DefaultTrackingCallRetryDelay,
 		eventManager:           eventManager,
 	}
-	nm.accessTokenSource = accessTokenSourceFactory.create(nm)
+	if accessTokenSource == nil {
+		// The access token is fetched through this network manager
+		accessTokenSource = NewAccessTokenSource(config.ClientID, config.ClientSecret, nm)
+	}
+	nm.accessTokenSource = accessTokenSource
 	return nm
 }
 

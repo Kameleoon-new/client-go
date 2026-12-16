@@ -41,6 +41,10 @@ type VisitorWarehouseAudienceOptParams struct {
 type RemoteVisitorDataOptParams struct {
 	IsUniqueIdentifier bool // Deprecated: Please use `UniqueIdentifier` data instead
 	Timeout            time.Duration
+	// FetchPolicy allows skipping the request when the visitor's data was already fetched. The zero value is
+	// `types.NewFetchPolicyAlways()`. A skipped call returns an empty slice. The filter is not taken into account:
+	// a call is skipped even if the previous fetch used another filter.
+	FetchPolicy types.FetchPolicy
 }
 
 type GetVariationOptParams struct {
@@ -429,12 +433,11 @@ func newClient(siteCode string, cfg *KameleoonClientConfig) (*kameleoonClient, e
 	np := network.NewNetProviderImpl(cfg.Network.ReadTimeout, cfg.Network.WriteTimeout,
 		cfg.Network.MaxConnsPerHost, cfg.Network.ProxyURL)
 	up := network.NewUrlProviderImpl(siteCode, cfg.NetworkDomain, utils.SdkName, utils.SdkVersion)
-	atsf := &network.AccessTokenSourceFactoryImpl{ClientId: cfg.ClientID, ClientSecret: cfg.ClientSecret}
 	em := events.NewEventManager()
-	nm := network.NewNetworkManagerImpl(cfg.Environment, cfg.DefaultTimeout, np, up, atsf, em)
+	nm := network.NewNetworkManagerImpl(cfg.networkManagerConfig(), np, up, nil, em)
 	vm := newVisitorManager(dm, cfg)
 	hm, _ := hybrid.NewHybridManagerImpl(5*time.Second, dm)
-	tarM := targeting.NewTargetingManager(dm, vm)
+	tarM := targeting.NewTargetingManager(vm)
 	rdm := remotedata.NewRemoteDataManager(dm, nm, vm)
 	trM := tracking.NewTrackingManagerImpl(dm, nm, vm, cfg.TrackingInterval)
 	readiness := newKameleoonClientReadiness(siteCode, cfg.Environment)
@@ -710,13 +713,14 @@ func (c *kameleoonClient) getFeatureVariationKey(
 		return
 	}
 	// find enabled feature flag else return an error
-	if featureFlag, err = c.dataManager.DataFile().GetFeatureFlag(featureKey); err != nil {
+	dataFile := c.dataManager.DataFile()
+	if featureFlag, err = dataFile.GetFeatureFlag(featureKey); err != nil {
 		variationKey = string(types.VariationOff)
 		return
 	}
 	visitor := c.visitorManager.GetVisitor(visitorCode)
 	var evalExp *evaluatedExperiment
-	if evalExp, err = c.evaluate(visitor, visitorCode, featureFlag, true, true); err != nil {
+	if evalExp, err = c.evaluate(dataFile, visitor, visitorCode, featureFlag, true, true); err != nil {
 		return
 	}
 	// get variation key from feature flag
@@ -837,7 +841,7 @@ func (c *kameleoonClient) evaluateCBScores(
 
 // getVariationRuleForFeature is a helper method for calculate variation key for feature flag
 func (c *kameleoonClient) calculateVariationRuleForFeature(
-	visitorCode string, featureFlag types.IFeatureFlag,
+	dataFile types.IDataFile, visitorCode string, featureFlag types.IFeatureFlag,
 ) (evalExp *evaluatedExperiment, err error) {
 	logging.Debug(
 		"CALL: kameleoonClient.calculateVariationRuleForFeature(visitorCode: %s, featureFlag: %s)",
@@ -851,7 +855,7 @@ func (c *kameleoonClient) calculateVariationRuleForFeature(
 		)
 	}()
 	visitor := c.visitorManager.GetVisitor(visitorCode)
-	consent, blockingBehaviour := c.getConsentAndBlockingBehaviour(visitor)
+	consent, blockingBehaviour := getConsentAndBlockingBehaviour(dataFile, visitor)
 	codeForHash := getCodeForHash(visitor, visitorCode, featureFlag.GetBucketingCustomDataIndex())
 	// no rules -> return DefaultVariationKey
 	for _, rule := range featureFlag.GetRules() {
@@ -864,7 +868,7 @@ func (c *kameleoonClient) calculateVariationRuleForFeature(
 			}
 		}
 		// check if visitor is targeted for rule, else next rule
-		if !c.targetingManager.CheckTargeting(visitorCode, rule.GetRuleBase().ExperimentId, rule.GetTargetingSegment()) {
+		if !c.targetingManager.CheckRuleTargeting(dataFile, visitorCode, rule) {
 			continue
 		}
 		if forcedVariation != nil {
@@ -924,9 +928,9 @@ func (c *kameleoonClient) calculateVariationRuleForFeature(
 	return nil, nil
 }
 
-func (c *kameleoonClient) getConsentAndBlockingBehaviour(visitor storage.Visitor) (types.LegalConsent, types.ConsentBlockingBehaviour) {
-	dataFile := c.dataManager.DataFile()
-
+func getConsentAndBlockingBehaviour(
+	dataFile types.IDataFile, visitor storage.Visitor,
+) (types.LegalConsent, types.ConsentBlockingBehaviour) {
 	consent := types.LegalConsentGiven
 	if dataFile.Settings().IsConsentRequired() {
 		consent = types.LegalConsentUnknown
@@ -1049,12 +1053,13 @@ func (c *kameleoonClient) isFeatureActive(
 		return false, err
 	}
 	var featureFlag types.IFeatureFlag
-	featureFlag, err = c.dataManager.DataFile().GetFeatureFlag(featureKey)
+	dataFile := c.dataManager.DataFile()
+	featureFlag, err = dataFile.GetFeatureFlag(featureKey)
 	if ok, err := ignoreFeatureEnvDisabled(err); !ok {
 		return false, err
 	}
 	var variationKey string
-	variationKey, _, err = c.getVariationInfo(visitorCode, featureFlag, track)
+	variationKey, _, err = c.getVariationInfo(dataFile, visitorCode, featureFlag, track)
 	if ok, err := ignoreFeatureEnvDisabled(err); !ok {
 		return false, err
 	}
@@ -1088,12 +1093,13 @@ func (c *kameleoonClient) GetVariation(
 		return
 	}
 	var featureFlag types.IFeatureFlag
-	if featureFlag, err = c.dataManager.DataFile().GetFeatureFlag(featureKey); err != nil {
+	dataFile := c.dataManager.DataFile()
+	if featureFlag, err = dataFile.GetFeatureFlag(featureKey); err != nil {
 		return
 	}
 	var variationKey string
 	var evalExp *evaluatedExperiment
-	if variationKey, evalExp, err = c.getVariationInfo(visitorCode, featureFlag, p.track); err != nil {
+	if variationKey, evalExp, err = c.getVariationInfo(dataFile, visitorCode, featureFlag, p.track); err != nil {
 		return
 	}
 	variation, _ := featureFlag.GetVariationByKey(variationKey)
@@ -1127,10 +1133,11 @@ func (c *kameleoonClient) GetVariations(
 		return
 	}
 	variations = make(map[string]types.Variation)
-	for _, ff := range c.dataManager.DataFile().GetOrderedFeatureFlags() {
+	dataFile := c.dataManager.DataFile()
+	for _, ff := range dataFile.GetOrderedFeatureFlags() {
 		var variationKey string
 		var evalExp *evaluatedExperiment
-		variationKey, evalExp, err = c.getVariationInfo(visitorCode, ff, p.track)
+		variationKey, evalExp, err = c.getVariationInfo(dataFile, visitorCode, ff, p.track)
 		if err == nil {
 			if p.onlyActive && (variationKey == string(types.VariationOff)) {
 				continue
@@ -1152,14 +1159,14 @@ func (c *kameleoonClient) GetVariations(
 }
 
 func (c *kameleoonClient) getVariationInfo(
-	visitorCode string, featureFlag types.IFeatureFlag, track bool,
+	dataFile types.IDataFile, visitorCode string, featureFlag types.IFeatureFlag, track bool,
 ) (variationKey string, evalExp *evaluatedExperiment, err error) {
 	logging.Debug(
 		"CALL: kameleoonClient.getVariationInfo(visitorCode: %s, featureFlag: %s, track: %s)",
 		visitorCode, featureFlag, track,
 	)
 	visitor := c.visitorManager.GetVisitor(visitorCode)
-	evalExp, err = c.evaluate(visitor, visitorCode, featureFlag, track, true)
+	evalExp, err = c.evaluate(dataFile, visitor, visitorCode, featureFlag, track, true)
 	if err == nil {
 		defaultVariationKey := featureFlag.GetDefaultVariationKey()
 		variationKey = c.calculateVariationKey(evalExp, defaultVariationKey)
@@ -1171,8 +1178,11 @@ func (c *kameleoonClient) getVariationInfo(
 	return
 }
 
+// The data file is the one the feature flag is taken from: a configuration update during an evaluation
+// must not mix the rules of one configuration with the segments of another
 func (c *kameleoonClient) evaluate(
-	visitor storage.Visitor, visitorCode string, featureFlag types.IFeatureFlag, track, save bool,
+	dataFile types.IDataFile, visitor storage.Visitor, visitorCode string, featureFlag types.IFeatureFlag,
+	track, save bool,
 ) (evalExp *evaluatedExperiment, err error) {
 	logging.Debug(
 		"CALL: kameleoonClient.evaluate(visitor, visitorCode: %s, featureFlag: %s, track: %s, save: %s)",
@@ -1190,7 +1200,7 @@ func (c *kameleoonClient) evaluate(
 	}
 
 	if forcedVariation == nil || !forcedVariation.Simulated() {
-		if err = c.dataManager.DataFile().EnsureEnvironmentEnabled(featureFlag); err != nil {
+		if err = dataFile.EnsureEnvironmentEnabled(featureFlag); err != nil {
 			return
 		}
 	}
@@ -1199,14 +1209,15 @@ func (c *kameleoonClient) evaluate(
 		evalExp = newEvaluatedExperimentFromForcedVariation(forcedVariation)
 	} else {
 		var isVisitorNotInHoldout bool
+		// The whole evaluation uses one data file: a configuration update must not change it halfway
 		isVisitorNotInHoldout, err = c.isVisitorNotInHoldout(
-			visitor, visitorCode, track, save, featureFlag.GetBucketingCustomDataIndex(),
+			dataFile, visitor, visitorCode, track, save, featureFlag.GetBucketingCustomDataIndex(),
 		)
 		if err != nil {
 			return
 		}
-		if isVisitorNotInHoldout && c.isFFUnrestrictedByMEGroup(visitor, visitorCode, featureFlag) {
-			if evalExp, err = c.calculateVariationRuleForFeature(visitorCode, featureFlag); err != nil {
+		if isVisitorNotInHoldout && isFFUnrestrictedByMEGroup(dataFile, visitor, visitorCode, featureFlag) {
+			if evalExp, err = c.calculateVariationRuleForFeature(dataFile, visitorCode, featureFlag); err != nil {
 				return
 			}
 		}
@@ -1217,8 +1228,8 @@ func (c *kameleoonClient) evaluate(
 	return
 }
 
-func (c *kameleoonClient) isFFUnrestrictedByMEGroup(
-	visitor storage.Visitor, visitorCode string, featureFlag types.IFeatureFlag,
+func isFFUnrestrictedByMEGroup(
+	dataFile types.IDataFile, visitor storage.Visitor, visitorCode string, featureFlag types.IFeatureFlag,
 ) bool {
 	meGroupName := featureFlag.GetMEGroupName()
 	if meGroupName == "" {
@@ -1229,7 +1240,7 @@ func (c *kameleoonClient) isFFUnrestrictedByMEGroup(
 		visitorCode, featureFlag,
 	)
 	unrestricted := true
-	if meGroup := c.dataManager.DataFile().MEGroups()[meGroupName]; meGroup != nil {
+	if meGroup := dataFile.MEGroups()[meGroupName]; meGroup != nil {
 		codeForHash := getCodeForHash(visitor, visitorCode, featureFlag.GetBucketingCustomDataIndex())
 		meGroupHash := utils.ObtainHashForMEGroup(codeForHash, meGroupName)
 		logging.Debug("Calculated ME group hash %s for code: %s, meGroup: %s", meGroupHash, codeForHash, meGroupName)
@@ -1243,9 +1254,10 @@ func (c *kameleoonClient) isFFUnrestrictedByMEGroup(
 }
 
 func (c *kameleoonClient) isVisitorNotInHoldout(
-	visitor storage.Visitor, visitorCode string, track, save bool, bucketingCustomDataIndex *int,
+	dataFile types.IDataFile, visitor storage.Visitor, visitorCode string, track, save bool,
+	bucketingCustomDataIndex *int,
 ) (isNotInHoldout bool, err error) {
-	holdout := c.dataManager.DataFile().Holdout()
+	holdout := dataFile.Holdout()
 	isNotInHoldout = true
 	if holdout == nil {
 		return
@@ -1254,7 +1266,7 @@ func (c *kameleoonClient) isVisitorNotInHoldout(
 		"CALL: kameleoonClient.isVisitorNotInHoldout(visitor, visitorCode: %s, track: %s, save: %s,"+
 			" bucketingCustomDataIndex: %s)", visitorCode, track, save, bucketingCustomDataIndex,
 	)
-	consent, blockingBehaviour := c.getConsentAndBlockingBehaviour(visitor)
+	consent, blockingBehaviour := getConsentAndBlockingBehaviour(dataFile, visitor)
 	if consent == types.LegalConsentNotGiven && blockingBehaviour == types.CompletelyBlockedByConsent {
 		err = errs.NewFeatureEnvironmentDisabledWithMessage("Evaluation for a holdout is blocked because visitor's consent was not provided.")
 		return
@@ -1309,9 +1321,10 @@ func (c *kameleoonClient) GetFeatureVariationVariables(
 		"CALL: kameleoonClient.GetFeatureVariationVariables(featureKey: %s, variationKey: %s)",
 		featureKey, variationKey)
 	var mapVariableValues map[string]interface{}
-	featureFlag, err := c.dataManager.DataFile().GetFeatureFlag(featureKey)
+	dataFile := c.dataManager.DataFile()
+	featureFlag, err := dataFile.GetFeatureFlag(featureKey)
 	if err == nil {
-		if err = c.dataManager.DataFile().EnsureEnvironmentEnabled(featureFlag); err != nil {
+		if err = dataFile.EnsureEnvironmentEnabled(featureFlag); err != nil {
 			return nil, err
 		}
 		variation, exist := featureFlag.GetVariationByKey(variationKey)
@@ -1346,7 +1359,8 @@ func (c *kameleoonClient) GetRemoteVisitorData(
 	logging.Info("CALL: kameleoonClient.GetRemoteVisitorData(visitorCode: %s, addData: %s, timeout: %s)",
 		visitorCode, addData, timeout)
 	filter := types.DefaultRemoteVisitorDataFilter()
-	visitorData, err := c.remoteDataManager.GetVisitorData(visitorCode, filter, addData, timeout...)
+	visitorData, err := c.remoteDataManager.GetVisitorData(
+		visitorCode, filter, addData, types.NewFetchPolicyAlways(), timeout...)
 	logging.Info(
 		"RETURN: kameleoonClient.GetRemoteVisitorData(visitorCode: %s, addData: %s, timeout: %s) -> "+
 			"(visitorData: %s, error: %s)", visitorCode, addData, timeout, visitorData, err)
@@ -1368,7 +1382,7 @@ func (c *kameleoonClient) GetRemoteVisitorDataWithOptParams(
 		timeout = []time.Duration{p.Timeout}
 	}
 	c.setUniqueIdentifier(visitorCode, p.IsUniqueIdentifier)
-	visitorData, err := c.remoteDataManager.GetVisitorData(visitorCode, filter, addData, timeout...)
+	visitorData, err := c.remoteDataManager.GetVisitorData(visitorCode, filter, addData, p.FetchPolicy, timeout...)
 	logging.Info(
 		"RETURN: kameleoonClient.GetRemoteVisitorDataWithOptParams(visitorCode: %s, addData: %s, filter: %s, "+
 			"params: %s) -> (visitorData: %s, error: %s)", visitorCode, addData, filter, params, visitorData, err)
@@ -1389,7 +1403,8 @@ func (c *kameleoonClient) GetRemoteVisitorDataWithFilter(
 	if p.Timeout > 0 {
 		timeout = []time.Duration{p.Timeout}
 	}
-	remoteVisitorData, err := c.remoteDataManager.GetVisitorData(visitorCode, filter, addData, timeout...)
+	remoteVisitorData, err := c.remoteDataManager.GetVisitorData(
+		visitorCode, filter, addData, p.FetchPolicy, timeout...)
 	logging.Info(
 		"RETURN: kameleoonClient.GetRemoteVisitorDataWithFilter(visitorCode: %s, addData: %s, filter: %s,"+
 			" params: %s) -> (remoteVisitorData: %s, error: %s)",
@@ -1461,11 +1476,12 @@ func (c *kameleoonClient) GetActiveFeatureListForVisitor(visitorCode string) (ar
 	err = utils.ValidateVisitorCode(visitorCode)
 	if err == nil {
 		visitor := c.visitorManager.GetVisitor(visitorCode)
-		featureFlags := c.dataManager.DataFile().GetOrderedFeatureFlags()
+		dataFile := c.dataManager.DataFile()
+		featureFlags := dataFile.GetOrderedFeatureFlags()
 		arrayIds = make([]string, 0, len(featureFlags))
 		for _, ff := range featureFlags {
 			var evalExp *evaluatedExperiment
-			evalExp, err = c.evaluate(visitor, visitorCode, ff, false, false)
+			evalExp, err = c.evaluate(dataFile, visitor, visitorCode, ff, false, false)
 			if err == nil {
 				variationKey := c.calculateVariationKey(evalExp, ff.GetDefaultVariationKey())
 				if variationKey != string(types.VariationOff) {
@@ -1498,9 +1514,10 @@ func (c *kameleoonClient) GetActiveFeatures(visitorCode string) (activeFeatures 
 	}
 	visitor := c.visitorManager.GetVisitor(visitorCode)
 	activeFeatures = make(map[string]types.Variation)
-	for _, ff := range c.dataManager.DataFile().GetOrderedFeatureFlags() {
+	dataFile := c.dataManager.DataFile()
+	for _, ff := range dataFile.GetOrderedFeatureFlags() {
 		var evalExp *evaluatedExperiment
-		evalExp, err = c.evaluate(visitor, visitorCode, ff, false, false)
+		evalExp, err = c.evaluate(dataFile, visitor, visitorCode, ff, false, false)
 		if err == nil {
 			variationKey := c.calculateVariationKey(evalExp, ff.GetDefaultVariationKey())
 			if variationKey == string(types.VariationOff) {
@@ -1621,9 +1638,11 @@ func (c *kameleoonClient) EvaluateAudiences(visitorCode string) (err error) {
 		return
 	}
 	var segments []types.BaseData
-	for _, seg := range c.dataManager.DataFile().AudienceTrackingSegments() {
-		if c.targetingManager.CheckTargeting(visitorCode, 0, seg) {
-			segments = append(segments, types.NewTargetedSegment(seg.GetSegmentBase().ID))
+	// The segments are checked against the data file they are taken from
+	dataFile := c.dataManager.DataFile()
+	for _, seg := range dataFile.AudienceTrackingSegments() {
+		if c.targetingManager.CheckSegmentTargeting(dataFile, visitorCode, seg) {
+			segments = append(segments, types.NewTargetedSegment(seg.Id()))
 		}
 	}
 	if len(segments) > 0 {

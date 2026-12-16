@@ -1,14 +1,12 @@
 package conditions
 
 import (
-	"strings"
-
 	"github.com/Kameleoon/client-go/v3/types"
 	"github.com/Kameleoon/client-go/v3/utils"
 )
 
 const (
-	minVisitorVisitCount = 2
+	minVisitorVisitCount = 2 // cur (1) + prev visits (1)
 	maxVisitorVisitCount = 25
 )
 
@@ -19,34 +17,46 @@ const (
 	VisitScopeVisitor      VisitScope = "VISITOR"
 )
 
+// visitorScopeCondition is a condition which takes into account only a part of the visits of a visitor.
 type visitorScopeCondition struct {
 	visitScope VisitScope
 	visitCount int
 }
 
-func newVisitorScopeCondition(c types.TargetingCondition, defaultVisitScope VisitScope) visitorScopeCondition {
-	visitCount := c.VisitCount
-	if visitCount <= 0 {
-		visitCount = maxVisitorVisitCount
-	}
-	return visitorScopeCondition{
-		visitScope: parseVisitScope(c.VisitScope, defaultVisitScope),
-		visitCount: visitCount,
-	}
+// visitorScopeModel is the JSON fields of such a condition: it is embedded into the JSON model of the condition.
+type visitorScopeModel struct {
+	VisitScope *string `json:"visitScope"`
+	VisitCount *uint32 `json:"visitCount"`
 }
 
-func parseVisitScope(value string, defaultVisitScope VisitScope) VisitScope {
-	switch strings.ToUpper(value) {
-	case string(VisitScopeCurrentVisit):
-		return VisitScopeCurrentVisit
-	case string(VisitScopeVisitor):
-		return VisitScopeVisitor
-	default:
-		return defaultVisitScope
+func newVisitorScopeCondition(model visitorScopeModel, defaultVisitScope VisitScope) visitorScopeCondition {
+	condition := visitorScopeCondition{
+		visitScope: parseVisitScope(model.VisitScope, defaultVisitScope),
+		visitCount: maxVisitorVisitCount,
 	}
+	if model.VisitCount != nil {
+		condition.visitCount = toInt(*model.VisitCount)
+	}
+	return condition
 }
 
-func (c visitorScopeCondition) assignmentThresholdMillis(visitorVisits *types.VisitorVisits) int64 {
+func parseVisitScope(value *string, defaultVisitScope VisitScope) VisitScope {
+	if value != nil {
+		switch *value {
+		case string(VisitScopeCurrentVisit):
+			return VisitScopeCurrentVisit
+		case string(VisitScopeVisitor):
+			return VisitScopeVisitor
+		}
+	}
+	return defaultVisitScope
+}
+
+func (c *visitorScopeCondition) assignmentThresholdMillis(data *TargetingData) int64 {
+	return c.assignmentThresholdMillisOfVisits(data.Visitor.VisitorVisits())
+}
+
+func (c *visitorScopeCondition) assignmentThresholdMillisOfVisits(visitorVisits *types.VisitorVisits) int64 {
 	if visitorVisits == nil {
 		return 0
 	}

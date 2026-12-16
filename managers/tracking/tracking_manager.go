@@ -24,7 +24,7 @@ type TrackingManager interface {
 
 const (
 	LinesDelimiter   = "\n"
-	RequestSizeLimit = 2560 * 1024 // 2.5 * 1024^2 characters
+	RequestSizeLimit = 2048 * 1024 // 2 * 1024^2 characters
 	probeMaxVisitors = 1
 )
 

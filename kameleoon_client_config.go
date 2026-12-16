@@ -7,13 +7,14 @@ import (
 
 	"github.com/Kameleoon/client-go/v3/errs"
 	"github.com/Kameleoon/client-go/v3/logging"
+	"github.com/Kameleoon/client-go/v3/network"
 	"github.com/cristalhq/aconfig"
 	"github.com/cristalhq/aconfig/aconfigyaml"
 )
 
 const (
 	DefaultConfigPath       = "/etc/kameleoon/client-go.yaml"
-	DefaultRefreshInterval  = time.Hour
+	DefaultRefreshInterval  = 5 * time.Minute
 	DefaultRequestTimeout   = 10 * time.Second
 	DefaultSessionDuration  = 30 * time.Minute
 	DefaultEnvironment      = ""
@@ -33,7 +34,7 @@ type KameleoonClientConfig struct {
 	ProxyURL         string         `yml:"proxy_url" yaml:"proxy_url"`
 	ClientID         string         `yml:"client_id" yaml:"client_id"`
 	ClientSecret     string         `yml:"client_secret" yaml:"client_secret"`
-	RefreshInterval  time.Duration  `yml:"refresh_interval" yaml:"refresh_interval" default:"1h"`
+	RefreshInterval  time.Duration  `yml:"refresh_interval" yaml:"refresh_interval" default:"5m"`
 	DefaultTimeout   time.Duration  `yml:"default_timeout" yaml:"default_timeout" default:"10s"`
 	TrackingInterval time.Duration  `yml:"tracking_interval" yaml:"tracking_interval" default:"1s"`
 	VerboseMode      bool           `yml:"verbose_mode" yaml:"verbose_mode"`
@@ -142,6 +143,16 @@ const (
 	DefaultDoTimeout       = 10 * time.Second
 	DefaultMaxConnsPerHost = 10000
 )
+
+// networkManagerConfig gives the settings of the network manager.
+func (c *KameleoonClientConfig) networkManagerConfig() network.NetworkManagerConfig {
+	return network.NetworkManagerConfig{
+		Environment:    c.Environment,
+		DefaultTimeout: c.DefaultTimeout,
+		ClientID:       c.ClientID,
+		ClientSecret:   c.ClientSecret,
+	}
+}
 
 type NetworkConfig struct {
 	ProxyURL        string

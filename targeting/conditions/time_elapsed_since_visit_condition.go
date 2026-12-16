@@ -2,39 +2,46 @@ package conditions
 
 import (
 	"time"
-
-	"github.com/Kameleoon/client-go/v3/types"
 )
 
 type TimeElapsedSinceVisitCondition struct {
 	NumberCondition[int64]
+	isFirstVisit bool
 }
 
-func NewTimeElapsedSinceVisitCondition(c types.TargetingCondition) *TimeElapsedSinceVisitCondition {
-	return &TimeElapsedSinceVisitCondition{
-		NumberCondition: NumberCondition[int64]{
-			TargetingConditionBase: types.TargetingConditionBase{
-				Type:    c.Type,
-				Include: c.Include,
-			},
-			Value:     c.CountInMillis,
-			MatchType: c.MatchType,
-		},
+func NewTimeElapsedSinceVisitCondition(isFirstVisit bool, data []byte) (TargetingCondition, error) {
+	var model struct {
+		CountInMillis *uint64 `json:"countInMillis" required:"true"`
+		MatchType     *string `json:"matchType" required:"true"`
 	}
+	if err := decode(data, &model); err != nil {
+		return nil, err
+	}
+	numberCondition, err := newNumberCondition(*model.MatchType, toInt64(*model.CountInMillis))
+	if err != nil {
+		return nil, err
+	}
+	return &TimeElapsedSinceVisitCondition{NumberCondition: numberCondition, isFirstVisit: isFirstVisit}, nil
 }
 
-func (c *TimeElapsedSinceVisitCondition) CheckTargeting(targetData interface{}) bool {
-	vv, ok := targetData.(*types.VisitorVisits)
-	if ok && (vv != nil) && (c.Value != types.UndefinedCountInMillisValue) {
-		prevVisits := vv.PrevVisits()
-		if len(prevVisits) > 0 {
-			now := time.Now().UnixMilli()
-			var visitIndex int
-			if c.Type == types.TargetingFirstVisit {
-				visitIndex = len(prevVisits) - 1
-			}
-			return c.checkTargeting(now - prevVisits[visitIndex].TimeStarted())
-		}
+func (c *TimeElapsedSinceVisitCondition) Check(data *TargetingData) TargetingResult {
+	visitorVisits := data.Visitor.VisitorVisits()
+	if visitorVisits == nil {
+		return TargetingResultNotTargeted
 	}
-	return false
+	prevVisits := visitorVisits.PrevVisits()
+	prevVisitCount := len(prevVisits)
+	if prevVisitCount == 0 {
+		return TargetingResultNotTargeted
+	}
+	now := time.Now().UnixMilli()
+	visitIndex := 0
+	if c.isFirstVisit {
+		visitIndex = prevVisitCount - 1
+	}
+	millisSinceVisit := now - prevVisits[visitIndex].TimeStarted()
+	if millisSinceVisit < 0 {
+		millisSinceVisit = 0
+	}
+	return TargetingResultOf(c.checkTargeting(millisSinceVisit))
 }

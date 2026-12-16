@@ -1,78 +1,82 @@
 package conditions
 
 import (
-	"github.com/Kameleoon/client-go/v3/logging"
+	"math"
+
 	"github.com/Kameleoon/client-go/v3/types"
 	"github.com/Kameleoon/client-go/v3/utils"
 )
 
-func NewBrowserCondition(c types.TargetingCondition) *BrowserCondition {
-	return &BrowserCondition{
-		TargetingConditionBase: types.TargetingConditionBase{
-			Type:    c.Type,
-			Include: c.Include,
-		},
-		Browser:          c.Browser,
-		Version:          c.Version,
-		VersionMatchType: c.VersionMatchType,
-	}
-}
-
 type BrowserCondition struct {
-	types.TargetingConditionBase
-	Browser          types.BrowserConditionType `json:"browser"`
-	Version          string                     `json:"version,omitempty"`
-	VersionMatchType types.OperatorType         `json:"versionMatchType,omitempty"`
+	// nil for a browser which the SDK does not know: no visitor has it, so it does not match
+	browserType *types.BrowserType
+	hasVersion  bool
+	// nil if the version is invalid: it is an error only if the versions are compared
+	version *float32
+	// The operator matters only with a version
+	versionMatchType types.OperatorType
 }
 
-func (c *BrowserCondition) CheckTargeting(targetData interface{}) bool {
-	browser, ok := targetData.(*types.Browser)
-	return ok && (browser != nil) && c.checkTargeting(browser)
+func NewBrowserCondition(data []byte) (TargetingCondition, error) {
+	var model struct {
+		Browser          *string `json:"browser" required:"true"`
+		Version          *string `json:"version"`
+		VersionMatchType *string `json:"versionMatchType"`
+	}
+	if err := decode(data, &model); err != nil {
+		return nil, err
+	}
+	condition := &BrowserCondition{browserType: parseBrowserType(*model.Browser), hasVersion: model.Version != nil}
+	if condition.hasVersion {
+		if version, ok := utils.ParseFloatVersion(*model.Version); ok {
+			condition.version = &version
+		}
+		versionMatchType, err := optComparisonOperator(model.VersionMatchType)
+		if err != nil {
+			return nil, err
+		}
+		condition.versionMatchType = versionMatchType
+	}
+	return condition, nil
 }
 
-func (c *BrowserCondition) checkTargeting(browser *types.Browser) bool {
-	// return false, if browser types are not equal
-	if c.browserStringToInt() != browser.Type() {
-		return false
-	}
-	// return true, browser types are equal and version isn't defined
-	if len(c.Version) == 0 {
-		return true
-	}
-	// check the version because it's defined in condition
-	version, err := utils.NewVersionFromString(c.Version)
-	if err != nil {
-		logging.Error("Failed to parse version %s for 'Browser' condition: %s", c.Version, err)
-		return false
-	}
-	floatVersion, err := version.ToFloat()
-	if err != nil {
-		return false
-	}
-
-	targeted, isComparison := compare(c.VersionMatchType, browser.Version(), floatVersion)
-	if !isComparison {
-		logging.Error("Unexpected comparing operation for 'Browser' condition: %s", c.VersionMatchType)
-	}
-	return targeted
-}
-
-func (c BrowserCondition) String() string {
-	return utils.JsonToString(c)
-}
-
-func (c *BrowserCondition) browserStringToInt() types.BrowserType {
-	switch c.Browser {
+func parseBrowserType(browser string) *types.BrowserType {
+	var browserType types.BrowserType
+	switch types.BrowserConditionType(browser) {
 	case types.BrowserConditionTypeChrome:
-		return types.BrowserTypeChrome
+		browserType = types.BrowserTypeChrome
 	case types.BrowserConditionTypeIE:
-		return types.BrowserTypeIE
+		browserType = types.BrowserTypeIE
 	case types.BrowserConditionTypeFirefox:
-		return types.BrowserTypeFirefox
+		browserType = types.BrowserTypeFirefox
 	case types.BrowserConditionTypeSafari:
-		return types.BrowserTypeSafari
+		browserType = types.BrowserTypeSafari
 	case types.BrowserConditionTypeOpera:
-		return types.BrowserTypeOpera
+		browserType = types.BrowserTypeOpera
+	case types.BrowserConditionTypeOther:
+		browserType = types.BrowserTypeOther
+	default:
+		return nil
 	}
-	return types.BrowserTypeOther
+	return &browserType
+}
+
+func (c *BrowserCondition) Check(data *TargetingData) TargetingResult {
+	browser := data.Visitor.Browser()
+	if (browser == nil) || (c.browserType == nil) || (browser.Type() != *c.browserType) {
+		return TargetingResultNotTargeted
+	}
+	if !c.hasVersion {
+		return TargetingResultTargeted
+	}
+	browserVersion := browser.Version()
+	// A browser without a version does not match any version. Such a browser has the zero version
+	if (browserVersion == 0) || math.IsNaN(float64(browserVersion)) {
+		return TargetingResultNotTargeted
+	}
+	if c.version == nil {
+		return TargetingResultUnsupported
+	}
+	targeted, _ := compare(c.versionMatchType, browserVersion, *c.version)
+	return TargetingResultOf(targeted)
 }

@@ -16,9 +16,44 @@ type Version struct {
 	Patch int
 }
 
+// ParseFloatVersion parses a version as the float `major.minor`: a missing minor is 0, the patch and a suffix are
+// ignored. The minor is read as it is written, so "90.01" is 90.01.
+//
+// The second result is false if the string is invalid.
+func ParseFloatVersion(versionString string) (float32, bool) {
+	if TryParseVersion(versionString) == nil {
+		return 0, false
+	}
+	// A valid version starts with `major` or `major.minor`: the end of that part is the second dot or a suffix
+	hasDot := false
+	end := 0
+	for ; end < len(versionString); end++ {
+		c := versionString[end]
+		if c == '.' && !hasDot {
+			hasDot = true
+		} else if c < '0' || c > '9' {
+			break
+		}
+	}
+	version, err := strconv.ParseFloat(versionString[:end], 32)
+	return float32(version), err == nil
+}
+
 // NewVersionFromString parses a version string (e.g., "1.2.3") and returns a Version if no parsing fails.
 // A pre-release (-) or build (+) suffix is ignored (e.g., "1.2.3-beta.1+build" is parsed as "1.2.3").
+// Logs an error if the version is invalid.
 func NewVersionFromString(versionString string) (*Version, error) {
+	version := TryParseVersion(versionString)
+	if version == nil {
+		logging.Error("Failed to parse version %s", versionString)
+		return nil, errs.NewInternalError("Parsing error")
+	}
+	return version, nil
+}
+
+// TryParseVersion does the same as NewVersionFromString without logging: an invalid version of a targeting
+// condition is reported by the targeting tree. It returns nil if the string is invalid.
+func TryParseVersion(versionString string) *Version {
 	versions := [3]int{}
 	index := 0
 	hasDigits := false
@@ -26,7 +61,7 @@ func NewVersionFromString(versionString string) (*Version, error) {
 	// Single pass without splitting, stops at pre-release (-) or build (+) suffix
 	for i := 0; i < len(versionString); i++ {
 		c := versionString[i]
-		if c >= '0' && c <= '9' && versions[index] <= (math.MaxInt-int(c-'0'))/10 {
+		if c >= '0' && c <= '9' && versions[index] <= (math.MaxInt32-int(c-'0'))/10 {
 			versions[index] = versions[index]*10 + int(c-'0')
 			hasDigits = true
 		} else if c == '.' && hasDigits && index < 2 {
@@ -39,10 +74,9 @@ func NewVersionFromString(versionString string) (*Version, error) {
 	}
 	// Each parsed component must have at least one digit
 	if !valid || !hasDigits {
-		logging.Error("Invalid version component, index: %d, version: '%s'", index, versionString)
-		return nil, errs.NewInternalError("Parsing error")
+		return nil
 	}
-	return &Version{Major: versions[0], Minor: versions[1], Patch: versions[2]}, nil
+	return &Version{Major: versions[0], Minor: versions[1], Patch: versions[2]}
 }
 
 // CompareTo compares this version with another.

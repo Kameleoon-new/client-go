@@ -2,38 +2,35 @@ package conditions
 
 import (
 	"strings"
-
-	"github.com/Kameleoon/client-go/v3/types"
-	"github.com/Kameleoon/client-go/v3/utils"
 )
 
-func NewGeolocationCondition(c types.TargetingCondition) *GeolocationCondition {
-	return &GeolocationCondition{
-		TargetingConditionBase: types.TargetingConditionBase{
-			Type:    c.Type,
-			Include: c.Include,
-		},
-		Country: c.Country,
-		Region:  c.Region,
-		City:    c.City,
-	}
-}
-
 type GeolocationCondition struct {
-	types.TargetingConditionBase
-	Country string `json:"country,omitempty"`
-	Region  string `json:"region,omitempty"`
-	City    string `json:"city,omitempty"`
+	country string
+	// nil if any region matches
+	region *string
+	// nil if any city matches
+	city *string
 }
 
-func (c *GeolocationCondition) CheckTargeting(targetData interface{}) bool {
-	geolocation, ok := targetData.(*types.Geolocation)
-	return ok && (geolocation != nil) &&
-		(c.Country != "") && strings.EqualFold(geolocation.Country(), c.Country) &&
-		((c.Region == "") || strings.EqualFold(geolocation.Region(), c.Region)) &&
-		((c.City == "") || strings.EqualFold(geolocation.City(), c.City))
+func NewGeolocationCondition(data []byte) (TargetingCondition, error) {
+	var model struct {
+		Country *string `json:"country" required:"true"`
+		Region  *string `json:"region"`
+		City    *string `json:"city"`
+	}
+	if err := decode(data, &model); err != nil {
+		return nil, err
+	}
+	return &GeolocationCondition{country: *model.Country, region: model.Region, city: model.City}, nil
 }
 
-func (c GeolocationCondition) String() string {
-	return utils.JsonToString(c)
+func (c *GeolocationCondition) Check(data *TargetingData) TargetingResult {
+	geolocation := data.Visitor.Geolocation()
+	if geolocation == nil {
+		return TargetingResultNotTargeted
+	}
+	targeting := strings.EqualFold(c.country, geolocation.Country()) &&
+		((c.region == nil) || strings.EqualFold(*c.region, geolocation.Region())) &&
+		((c.city == nil) || strings.EqualFold(*c.city, geolocation.City()))
+	return TargetingResultOf(targeting)
 }

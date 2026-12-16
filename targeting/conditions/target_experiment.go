@@ -1,53 +1,51 @@
 package conditions
 
 import (
-	"github.com/Kameleoon/client-go/v3/logging"
-	"github.com/Kameleoon/client-go/v3/storage"
+	"errors"
+
 	"github.com/Kameleoon/client-go/v3/types"
 )
 
 type TargetExperimentCondition struct {
-	types.TargetingConditionBase
 	visitorScopeCondition
-	variationId        int
-	experimentId       int
-	variationMatchType types.OperatorType
+	experimentId int
+	// nil if any variation of the experiment matches
+	variationId *int
 }
 
-func NewTargetExperimentCondition(c types.TargetingCondition) *TargetExperimentCondition {
-	return &TargetExperimentCondition{
-		TargetingConditionBase: types.TargetingConditionBase{
-			Type:    c.Type,
-			Include: true,
-		},
-		visitorScopeCondition: newVisitorScopeCondition(c, VisitScopeCurrentVisit),
-		variationId:           c.VariationId,
-		experimentId:          c.ExperimentId,
-		variationMatchType:    c.VariationMatchType,
+// NewTargetExperimentCondition returns an error if the variation match type is unknown, or it needs a variation
+// which the condition does not have.
+func NewTargetExperimentCondition(data []byte) (TargetingCondition, error) {
+	var model struct {
+		visitorScopeModel
+		ExperimentId       *uint32 `json:"experimentId" required:"true"`
+		VariationId        *uint32 `json:"variationId"`
+		VariationMatchType *string `json:"variationMatchType" required:"true"`
 	}
-}
-
-func (c *TargetExperimentCondition) CheckTargeting(targetData interface{}) bool {
-	targetingData, ok := targetData.(TargetingDataTargetExperimentCondition)
-	if !ok || (targetingData.VariationStorage == nil) {
-		return false
+	if err := decode(data, &model); err != nil {
+		return nil, err
 	}
-	variation := targetingData.VariationStorage.Get(c.experimentId)
-	if (variation != nil) &&
-		(variation.AssignmentTime().UnixMilli() < c.assignmentThresholdMillis(targetingData.VisitorVisits)) {
-		variation = nil
+	condition := &TargetExperimentCondition{
+		visitorScopeCondition: newVisitorScopeCondition(model.visitorScopeModel, VisitScopeCurrentVisit),
+		experimentId:          toInt(*model.ExperimentId),
 	}
-	switch c.variationMatchType {
+	switch variationMatchType := *model.VariationMatchType; types.OperatorType(variationMatchType) {
 	case types.OperatorAny:
-		return variation != nil
 	case types.OperatorExact:
-		return (variation != nil) && (variation.VariationId() == c.variationId)
+		if model.VariationId == nil {
+			return nil, errors.New("an exact variation match needs a variation")
+		}
+		condition.variationId = optInt(model.VariationId)
+	default:
+		return nil, errors.New("unknown variation match type: " + variationMatchType)
 	}
-	logging.Error("Unexpected variation match type for %s condition: %s", c.Type, c.variationMatchType)
-	return false
+	return condition, nil
 }
 
-type TargetingDataTargetExperimentCondition struct {
-	VisitorVisits    *types.VisitorVisits
-	VariationStorage storage.DataMapStorage[int, *types.AssignedVariation]
+func (c *TargetExperimentCondition) Check(data *TargetingData) TargetingResult {
+	variation := data.Visitor.Variations().Get(c.experimentId)
+	if (variation == nil) || (variation.AssignmentTime().UnixMilli() < c.assignmentThresholdMillis(data)) {
+		return TargetingResultNotTargeted
+	}
+	return TargetingResultOf((c.variationId == nil) || (variation.VariationId() == *c.variationId))
 }
